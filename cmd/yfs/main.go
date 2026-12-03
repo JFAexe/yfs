@@ -18,13 +18,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/erikgeiser/ctxio"
 	"github.com/goccy/go-yaml"
 	"github.com/urfave/cli/v3"
 
-	"github.com/JFAexe/yfs/pkg/fileserver"
-	"github.com/JFAexe/yfs/pkg/mime"
-	"github.com/JFAexe/yfs/pkg/staticfs"
+	pkgcli "github.com/JFAexe/pkg/cli"
+	"github.com/JFAexe/pkg/fileserver"
+	"github.com/JFAexe/pkg/mime"
+	"github.com/JFAexe/pkg/mime/typemap"
+	"github.com/JFAexe/pkg/staticfs"
 )
 
 var (
@@ -33,49 +34,71 @@ var (
 	date    = "unknown date"
 )
 
+const (
+	flagInput      = "input"
+	flagAddress    = "address"
+	flagPort       = "port"
+	flagTrustProxy = "trust-proxy"
+	flagDownload   = "download"
+	flagMime       = "mime"
+	flagMimeFile   = "mime-file"
+)
+
 var app = &cli.Command{
 	Name:    "yfs",
 	Usage:   "tiny go yaml file server",
-	Version: fmt.Sprintf("%s (%s) built using %s on %s", version, commit, runtime.Version(), date),
+	Version: fmt.Sprintf("%s (%s) built using %s at %s", version, commit, runtime.Version(), date),
 	Flags: []cli.Flag{
 		&cli.StringFlag{
-			Name:    "input",
+			Name:    flagInput,
 			Aliases: []string{"i"},
 			Sources: cli.EnvVars("YFS_INPUT_FILE"),
 			Value:   "-",
-			Usage:   "input file path\vreads from stdin if not specified or set to '-'\r",
+			Usage:   "input file path\nreads from stdin if not specified or set to '-'",
 			Config: cli.StringConfig{
 				TrimSpace: true,
 			},
 		},
 		&cli.StringFlag{
-			Name:    "address",
+			Name:    flagAddress,
 			Aliases: []string{"a"},
 			Sources: cli.EnvVars("YFS_ADDRESS"),
 			Value:   "0.0.0.0",
-			Usage:   "address used by the server\vsupports IPv4 and IPv6 format\r",
+			Usage:   "address used by the server\nsupports IPv4 and IPv6 format",
 			Config: cli.StringConfig{
 				TrimSpace: true,
 			},
 		},
 		&cli.IntFlag{
-			Name:    "port",
+			Name:    flagPort,
 			Aliases: []string{"p"},
 			Sources: cli.EnvVars("YFS_PORT"),
-			Usage:   "port used by the server\vselects a random port if not specified or set to 0\r",
+			Usage:   "port used by the server\nselects a random port if not specified or set to 0",
+		},
+		&cli.BoolFlag{
+			Name:    flagTrustProxy,
+			Aliases: []string{"t"},
+			Sources: cli.EnvVars("YFS_TRUST_PROXY"),
+			Usage:   "allow server to identify base path by `X-Forwarded-Prefix` header",
+		},
+		&cli.BoolFlag{
+			Name:    flagDownload,
+			Aliases: []string{"d"},
+			Sources: cli.EnvVars("YFS_DOWNLOAD"),
+			Usage:   "allow users download files and directories via `download` param\ndirectories support `zip` and `tgz` archive formats",
 		},
 		&cli.StringMapFlag{
-			Name:    "mime",
+			Name:    flagMime,
 			Aliases: []string{"m"},
-			Usage:   "list of mime types for file formats\vformat: extension=mime\r",
+			Usage:   "list of mime types for file formats\nformat: extension=mime",
 			Config: cli.StringConfig{
 				TrimSpace: true,
 			},
 		},
 		&cli.StringSliceFlag{
-			Name:    "mime-file",
+			Name:    flagMimeFile,
 			Aliases: []string{"f"},
-			Usage:   "list of mime type file paths\vonly real paths are allowed\r",
+			Usage:   "list of mime type file paths\nglobs are not allowed",
 			Config: cli.StringConfig{
 				TrimSpace: true,
 			},
@@ -84,8 +107,10 @@ var app = &cli.Command{
 	Metadata: map[string]any{
 		"name": os.Args[0],
 		"notes": []string{
-			"Does not provide custom base paths, auth, or compression",
 			"Does not render `index.html` as a directory index",
+			"Does not provide auth, or compression",
+			"Supports base path prefix via `X-Forwarded-Prefix` header",
+			"Supports fetching files and directories as archives via `download` param",
 			"Supports multiple yaml documents in a single input",
 			"Accepts an array of objects with `path` and `data` keys",
 			"Text values can be raw text or base64 with `!!binary` tag",
@@ -100,23 +125,8 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	flagger := cli.FlagStringer
-
-	cli.FlagStringer = func(flag cli.Flag) string {
-		return strings.NewReplacer(
-			"\t", "\n\n\t",
-			"\v", "\n\t",
-			"\r ", "\n\t\n\t",
-		).Replace(flagger(flag))
-	}
-
-	cli.RootCommandHelpTemplate = strings.Join([]string{
-		"\n {{ .Name }} - {{ .Usage }}",
-		"Usage: {{ index .Metadata `name` }} [flags]",
-		"Flags:\n{{- range .VisibleFlags }}\n{{ .String | nindent 3 }}{{- end }}",
-		"Notes:\n{{- range index .Metadata `notes` }}\n {{ . | nindent 3 }}{{- end }}",
-		"Version: {{ .Version }}\n\n",
-	}, "\n\n ")
+	cli.RootCommandHelpTemplate = pkgcli.HelpTemplate
+	cli.FlagStringer = pkgcli.FlagStringer
 
 	if err := app.Run(ctx, os.Args); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -127,11 +137,13 @@ func main() {
 
 func run(ctx context.Context, cmd *cli.Command) (err error) {
 	var (
-		inputPath     = cmd.String("input")
-		listenAddress = cmd.String("address")
-		listenPort    = cmd.Int("port")
-		mimes         = cmd.StringMap("mime")
-		mimeFiles     = cmd.StringSlice("mime-file")
+		inputPath     = cmd.String(flagInput)
+		listenAddress = cmd.String(flagAddress)
+		listenPort    = cmd.Int(flagPort)
+		trustProxy    = cmd.Bool(flagTrustProxy)
+		download      = cmd.Bool(flagDownload)
+		mimes         = cmd.StringMap(flagMime)
+		mimeFiles     = cmd.StringSlice(flagMimeFile)
 
 		inputFile = os.Stdin
 	)
@@ -148,12 +160,12 @@ func run(ctx context.Context, cmd *cli.Command) (err error) {
 		defer inputFile.Close() //nolint:errcheck
 	}
 
-	if mimes, err = mime.ParseMap(mimes); err != nil {
+	if mimes, err = typemap.Parse(mimes); err != nil {
 		return fmt.Errorf("failed to parse mime type values: %w", err)
 	}
 
 	for _, path := range mimeFiles {
-		types, err := readMIMEFile(ctx, path)
+		types, err := readTypeMapFile(ctx, path)
 		if err != nil {
 			return err
 		}
@@ -165,25 +177,30 @@ func run(ctx context.Context, cmd *cli.Command) (err error) {
 		return fmt.Errorf("failed to register mime types: %w", err)
 	}
 
-	sfs, err := initFS(ctx, inputFile)
+	sys, err := initFS(ctx, inputFile)
 	if err != nil {
 		return fmt.Errorf("failed to initialize fs: %w", err)
 	}
+
+	fsv, err := fileserver.New(sys, fileserver.WithTrustProxy(trustProxy), fileserver.WithDownload(download))
+	if err != nil {
+		return fmt.Errorf("failed to initialize file server: %w", err)
+	}
+
+	var (
+		ech = make(chan error, 1)
+		srv = &http.Server{
+			Handler: fsv,
+		}
+	)
+
+	defer close(ech)
 
 	lnr, err := net.Listen("tcp", net.JoinHostPort(listenAddress, strconv.Itoa(max(0, listenPort))))
 	if err != nil {
 		return fmt.Errorf("failed to listen on specified address: %w", err)
 	}
 	defer lnr.Close() //nolint:errcheck
-
-	var (
-		ech = make(chan error, 1)
-		srv = &http.Server{
-			Handler: fileserver.New(sfs),
-		}
-	)
-
-	defer close(ech)
 
 	go func() {
 		if err := srv.Serve(lnr); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -214,15 +231,10 @@ func initFS(ctx context.Context, file *os.File) (*staticfs.FS, error) {
 	rcx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	r, err := wrapFile(rcx, file)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create env file reader: %w", err)
-	}
-
 	var (
 		files []staticfs.File
 
-		dec = yaml.NewDecoder(r, yaml.CustomUnmarshalerContext(func(ctx context.Context, d *[]byte, r []byte) error {
+		dec = yaml.NewDecoder(pkgcli.ContextReader(rcx, file), yaml.CustomUnmarshalerContext(func(ctx context.Context, d *[]byte, r []byte) error {
 			var s string
 
 			if err := yaml.UnmarshalContext(ctx, r, &s); err != nil {
@@ -260,7 +272,7 @@ func initFS(ctx context.Context, file *os.File) (*staticfs.FS, error) {
 	return staticfs.New(files, staticfs.WithOverwrite(true))
 }
 
-func readMIMEFile(ctx context.Context, path string) (map[string]string, error) {
+func readTypeMapFile(ctx context.Context, path string) (map[string]string, error) {
 	if path := strings.TrimSpace(path); path == "" {
 		return nil, nil
 	}
@@ -279,40 +291,11 @@ func readMIMEFile(ctx context.Context, path string) (map[string]string, error) {
 	rcx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	r, err := wrapFile(rcx, file)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create mime types file reader: %w", err)
-	}
-
 	var mimes mime.Map
 
-	if err := mime.NewDecoder(r, mime.WithDecoderAddDot(true), mime.WithDecoderNormalize(true)).Decode(&mimes); err != nil {
+	if err := typemap.NewDecoder(pkgcli.ContextReader(rcx, file), typemap.WithDecoderAddDot(true), typemap.WithDecoderNormalize(true)).Decode(&mimes); err != nil {
 		return nil, fmt.Errorf("failed to parse mime types: %w", err)
 	}
 
 	return mimes, nil
-}
-
-func wrapFile(ctx context.Context, file *os.File) (io.ReadCloser, error) {
-	if file == nil {
-		return nil, fmt.Errorf("nil file")
-	}
-
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-
-	if info.Mode().IsRegular() {
-		return file, nil
-	}
-
-	r, err := ctxio.WrapFile(file)
-	if err != nil {
-		return nil, err
-	}
-
-	go func() { <-ctx.Done(); r.Close() }() //nolint:errcheck
-
-	return r, nil
 }
