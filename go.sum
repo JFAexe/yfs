@@ -2,8 +2,8 @@ github.com/JFAexe/pkg/bytesize v0.1.0 h1:17nsl1DFBjQG5NV2mLuWfgcODficxtz9oTrjjjF
 github.com/JFAexe/pkg/bytesize v0.1.0/go.mod h1:lSByBjQFRoNiZm/p2XOtcAsoQABmwcPLFKzCPjjQWdU=
 github.com/JFAexe/pkg/cli v0.1.0 h1:03hwz6MUm6kh23p++g6YMCO51XTna0KXdzzV2+DV8J8=
 github.com/JFAexe/pkg/cli v0.1.0/go.mod h1:wvSE2ZMPYQcZJMda7uncGv8TVf6WGBDajgaLu3rsGFA=
-github.com/JFAexe/pkg/fileserver v0.1.0 h1:FHCXbVXsfel66injxK9yzM8knlVj5Op/3incX/cUrmg=
-github.com/JFAexe/pkg/fileserver v0.1.0/go.mod h1:meiMw5ZcAJn255l7AbwpAEzou8vGjHHES/8gQns7pBw=
+github.com/JFAexe/pkg/fileserver v0.1.1 h1:knTYMjcPUtfuWSbTNPH8OjshTCjspggFFPNPpjd/6Co=
+github.com/JFAexe/pkg/fileserver v0.1.1/go.mod h1:meiMw5ZcAJn255l7AbwpAEzou8vGjHHES/8gQns7pBw=
 github.com/JFAexe/pkg/mime v0.1.0 h1:jnWJGhX9LrhyjwImZYjL/iES0KGUKPGt2M+Q20cg1DA=
 github.com/JFAexe/pkg/mime v0.1.0/go.mod h1:Rqgl0TiOUV1TCYP+BFxUuCgyFjd7ZIuzmvpYtLRkrDc=
 github.com/JFAexe/pkg/staticfs v0.1.0 h1:2uvCzVebnKpV9fITtVGVsBpLpOgj0PinObwsfcMbjj0=
